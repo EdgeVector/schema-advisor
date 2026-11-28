@@ -35,7 +35,7 @@ Each ordered query needs a known hash. A native timestamp range can hold several
 
 ## Recommend keys from queries
 
-Recommendations and cloud review are available in version 0.2.0 and later.
+Recommendations are available in version 0.2.0 and later.
 
 ```sh
 schema-advisor recommend examples/issue.json --queries examples/issue-queries.json
@@ -52,18 +52,8 @@ that key. Use the project ID alone for the full list, or add date bounds for
 the timeline. The `query_keys` mapping shows which key each query should use.
 Pass `--primary QUERY` to emit the declaration for a different eligible primary key.
 
-## Consult Schema Service
-
-```sh
-schema-advisor review examples/issue.json --online --json
-```
-
-Use `--online` when you want to send the draft schema definitions to Schema Service.
-The command uses production by default. Pass `--env dev` to consult DEV.
-If the service cannot answer, review returns local findings from the bundled
-vocabulary and reports the fallback. The JSON `source` field tells you where each
-schema's findings came from. Review without `--online`, planning and recommendations
-all run locally.
+Review, planning, and recommendations all run offline against the bundled vocabulary
+and engine.
 
 ## Source
 
