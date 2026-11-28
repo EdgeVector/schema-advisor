@@ -226,10 +226,7 @@ pub(crate) fn schema(draft: &Value, input: &Value, primary: Option<&str>) -> Res
         })
         .transpose()?;
     let draft = Draft::parse(draft)?;
-    if draft.definition.record_keys.is_some()
-        || draft.definition.key.is_some()
-        || !draft.definition.alternate_keys.is_empty()
-    {
+    if draft.definition.record_keys.is_some() {
         return Err("recommend needs a new draft without declared keys; review existing key changes as a migration".into());
     }
     for (name, field_type) in &draft.definition.field_types {

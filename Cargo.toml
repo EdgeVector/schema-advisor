@@ -8,7 +8,6 @@ autotests = false
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
-schema_service_core = { git = "https://github.com/EdgeVector/lastdb.git", rev = "e0c8a32402dfaad05fd9452056b01dbdf7045dc7" }
-schema_types = { git = "https://github.com/EdgeVector/lastdb.git", rev = "e0c8a32402dfaad05fd9452056b01dbdf7045dc7" }
+schema_service_core = { git = "https://github.com/EdgeVector/lastdb.git", rev = "11748793935057ad90b0f8598693862e4bc18fb5" }
+schema_types = { git = "https://github.com/EdgeVector/lastdb.git", rev = "11748793935057ad90b0f8598693862e4bc18fb5" }
 serde_json = "1"
-ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
