@@ -1,0 +1,177 @@
+{
+  "format_version": 1,
+  "source": {
+    "repository": "EdgeVector/brain",
+    "commit": "0e0338e97b29b8ecc87b9d75290b9eface0799de",
+    "manifest": "lastdb-app.json",
+    "lookup_evidence": "src/record.ts#L829-L843"
+  },
+  "schemas": [
+    {
+      "name": "brain/Design",
+      "purpose": "Design",
+      "fields": [
+        {
+          "name": "knowledge_record_slug",
+          "type": "String",
+          "description": "the stable slug that identifies a knowledge record within its record type"
+        },
+        {
+          "name": "knowledge_record_title",
+          "type": "String",
+          "description": "the one-line title of a knowledge record"
+        },
+        {
+          "name": "knowledge_record_markdown",
+          "type": "String",
+          "description": "the Markdown text of a knowledge record"
+        },
+        {
+          "name": "knowledge_record_status",
+          "type": "String",
+          "description": "the lifecycle status of a knowledge record, interpreted by its record type"
+        },
+        {
+          "name": "knowledge_record_tag_labels",
+          "type": {
+            "Array": "String"
+          },
+          "description": "the freeform tag labels attached to a knowledge record"
+        },
+        {
+          "name": "knowledge_record_created_at",
+          "type": "DateTime",
+          "description": "the RFC 3339 instant when a knowledge record was created"
+        },
+        {
+          "name": "knowledge_record_updated_at",
+          "type": "DateTime",
+          "description": "the RFC 3339 instant when a knowledge record was last updated"
+        }
+      ],
+      "lookup": {
+        "kind": "hash",
+        "input_field": "knowledge_record_slug"
+      }
+    },
+    {
+      "name": "brain/Task",
+      "purpose": "Task",
+      "fields": [
+        {
+          "name": "knowledge_record_slug",
+          "type": "String",
+          "description": "the stable slug that identifies a knowledge record within its record type"
+        },
+        {
+          "name": "knowledge_record_title",
+          "type": "String",
+          "description": "the one-line title of a knowledge record"
+        },
+        {
+          "name": "knowledge_record_markdown",
+          "type": "String",
+          "description": "the Markdown text of a knowledge record"
+        },
+        {
+          "name": "knowledge_record_status",
+          "type": "String",
+          "description": "the lifecycle status of a knowledge record, interpreted by its record type"
+        },
+        {
+          "name": "parent_design_slug",
+          "type": "String",
+          "description": "the slug of the parent design of a knowledge task; empty when no parent is assigned"
+        },
+        {
+          "name": "knowledge_record_tag_labels",
+          "type": {
+            "Array": "String"
+          },
+          "description": "the freeform tag labels attached to a knowledge record"
+        },
+        {
+          "name": "knowledge_record_created_at",
+          "type": "DateTime",
+          "description": "the RFC 3339 instant when a knowledge record was created"
+        },
+        {
+          "name": "knowledge_record_updated_at",
+          "type": "DateTime",
+          "description": "the RFC 3339 instant when a knowledge record was last updated"
+        }
+      ],
+      "lookup": {
+        "kind": "hash",
+        "input_field": "knowledge_record_slug"
+      }
+    },
+    {
+      "name": "brain/Decision",
+      "purpose": "A call a human made — the choice, its rationale, and outcome — kept as an auditable trail",
+      "fields": [
+        {
+          "name": "knowledge_record_slug",
+          "type": "String",
+          "description": "the stable slug that identifies a knowledge record within its record type"
+        },
+        {
+          "name": "knowledge_record_title",
+          "type": "String",
+          "description": "the one-line title of a knowledge record"
+        },
+        {
+          "name": "knowledge_record_markdown",
+          "type": "String",
+          "description": "the Markdown text of a knowledge record"
+        },
+        {
+          "name": "knowledge_record_status",
+          "type": "String",
+          "description": "the lifecycle status of a knowledge record, interpreted by its record type"
+        },
+        {
+          "name": "north_star_slug",
+          "type": "String",
+          "description": "the slug of the North Star that owns the outcome; empty when no North Star is assigned"
+        },
+        {
+          "name": "decision_gate_slug",
+          "type": "String",
+          "description": "the slug of the decision gate that a decision clears; empty when no gate is assigned"
+        },
+        {
+          "name": "decision_maker_identifier",
+          "type": "String",
+          "description": "the person or agent identifier supplied as the maker of a decision"
+        },
+        {
+          "name": "decision_date_text",
+          "type": "String",
+          "description": "the date text supplied by the decision author; an empty value denotes no supplied date"
+        },
+        {
+          "name": "knowledge_record_tag_labels",
+          "type": {
+            "Array": "String"
+          },
+          "description": "the freeform tag labels attached to a knowledge record"
+        },
+        {
+          "name": "knowledge_record_created_at",
+          "type": "DateTime",
+          "description": "the RFC 3339 instant when a knowledge record was created"
+        },
+        {
+          "name": "knowledge_record_updated_at",
+          "type": "DateTime",
+          "description": "the RFC 3339 instant when a knowledge record was last updated"
+        }
+      ],
+      "lookup": {
+        "kind": "hash",
+        "input_field": "knowledge_record_slug"
+      }
+    }
+  ]
+}
