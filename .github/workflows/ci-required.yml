@@ -52,7 +52,7 @@ jobs:
           set -euo pipefail
           python3 scripts/install.py
           dist/schema-advisor --version
-          dist/schema-advisor review lastdb-app.json --json --env dev | jq -e '. == []' >/dev/null
+          dist/schema-advisor review lastdb-app.json --json | jq -e '. == []' >/dev/null
       - name: Score schema advice and signed rank proofs
         id: advice_stress
         shell: bash
