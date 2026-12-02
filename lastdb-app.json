@@ -2,6 +2,7 @@
   "app_id": "schema-advisor",
   "version": "0.2.2",
   "audience": "public",
+  "dependencies": [],
   "metadata": {
     "display_name": "Schema Advisor",
     "description": "Review LastDB app schemas and recommend keys for the queries your app needs.",

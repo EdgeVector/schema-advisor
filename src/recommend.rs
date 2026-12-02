@@ -1,5 +1,6 @@
 use crate::plan::Draft;
 use schema_types::{
+    field_keys::{AlternateKeyMark, FieldKey, OrderBy, OrderPart},
     record_keys::{RecordKeyDefinition, RecordKeyKind, RecordKeys},
     DeclarativeSchemaDefinition, FieldValueType,
 };
@@ -10,15 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 struct Coordinates<'a> {
     hash: &'a str,
     range: Option<&'a str>,
-}
-
-impl Coordinates<'_> {
-    fn mapping(&self) -> Value {
-        match self.range {
-            Some(range) => json!({ "hash_from": self.hash, "range_from": range }),
-            None => json!({ "hash_from": self.hash }),
-        }
-    }
 }
 
 struct Query<'a> {
@@ -88,6 +80,7 @@ impl<'a> Query<'a> {
             },
             range_type,
             allow_absent: false,
+            fields: None,
         };
         key.range_profile()
             .map_err(|error| format!("{name}: {error}"))?;
@@ -121,96 +114,141 @@ impl<'a> Query<'a> {
 
 struct Layout<'a, 'q> {
     primary: &'q Query<'a>,
-    alternates: BTreeMap<Coordinates<'a>, &'q Query<'a>>,
+    /// Marked alternate fields: field name → best mark for that hash field.
+    marks: BTreeMap<&'a str, FieldKey>,
+    /// Which field (or "primary") each query reads through.
     query_keys: BTreeMap<&'a str, &'a str>,
 }
 
 impl<'a, 'q> Layout<'a, 'q> {
-    fn for_queries(primary: &'q Query<'a>, queries: &'q [Query<'a>]) -> Self {
-        // Required range keys cover their entire hash group. Prefer the primary,
-        // then an ordered query, when more than one range key can serve the group.
-        let mut ranges_by_hash = BTreeMap::new();
-        for query in std::iter::once(primary)
-            .chain(queries.iter().filter(|query| query.ordered))
-            .chain(queries)
-        {
-            if query.coordinates.range.is_some() {
-                ranges_by_hash
-                    .entry(query.coordinates.hash)
-                    .or_insert(query.coordinates);
-            }
-        }
-        let identities: BTreeSet<_> = queries
-            .iter()
-            .filter(|query| query.identity)
-            .map(|query| query.coordinates)
-            .collect();
-        let key_coordinates = |query: &Query<'a>| {
-            let coordinates = query.coordinates;
-            if coordinates.range.is_none()
-                && coordinates != primary.coordinates
-                && !identities.contains(&coordinates)
-            {
-                ranges_by_hash
-                    .get(coordinates.hash)
-                    .copied()
-                    .unwrap_or(coordinates)
-            } else {
-                coordinates
-            }
-        };
-
-        let mut alternates = BTreeMap::new();
+    fn for_queries(primary: &'q Query<'a>, queries: &'q [Query<'a>]) -> Result<Self, String> {
+        // Prefer an ordered mark when a hash field also has a plain lookup: one
+        // alternate_key with order_by serves both. Two different order_by lists
+        // on the same field cannot both be marks.
+        let mut marks = BTreeMap::new();
         for query in queries {
-            if query.coordinates != primary.coordinates
-                && query.coordinates == key_coordinates(query)
+            if query.coordinates == primary.coordinates {
+                continue;
+            }
+            // A HashRange identity on different coordinates is an alternative
+            // primary, not a second mark on this layout's hash field.
+            if query.identity && query.coordinates.range.is_some() {
+                continue;
+            }
+            // Hash-only reads under a HashRange primary use that primary.
+            // A different range field still needs its own mark.
+            if primary.coordinates.range.is_some()
+                && query.coordinates.hash == primary.coordinates.hash
+                && query.coordinates.range.is_none()
+                && !query.identity
             {
-                // Different queries with the same coordinates share one key.
-                alternates.entry(query.coordinates).or_insert(query);
+                continue;
+            }
+            let hash = query.coordinates.hash;
+            let mark = match query.coordinates.range {
+                Some(range) => FieldKey {
+                    alternate_key: Some(AlternateKeyMark::Ordered(OrderBy {
+                        order_by: vec![OrderPart::Field(range.to_owned())],
+                    })),
+                    sorted: None,
+                },
+                None => FieldKey {
+                    alternate_key: Some(AlternateKeyMark::Flag(true)),
+                    sorted: None,
+                },
+            };
+            match marks.get(hash) {
+                None => {
+                    marks.insert(hash, mark);
+                }
+                Some(existing)
+                    if existing.alternate_key == Some(AlternateKeyMark::Flag(true))
+                        && matches!(mark.alternate_key, Some(AlternateKeyMark::Ordered(_))) =>
+                {
+                    marks.insert(hash, mark);
+                }
+                Some(existing) if existing == &mark => {}
+                Some(existing)
+                    if matches!(
+                        (&existing.alternate_key, &mark.alternate_key),
+                        (
+                            Some(AlternateKeyMark::Ordered(_)),
+                            Some(AlternateKeyMark::Flag(true))
+                        )
+                    ) => {}
+                Some(_) => {
+                    return Err(format!(
+                        "{hash} can only carry one alternate mark; split conflicting orderings onto different fields or choose another primary"
+                    ));
+                }
             }
         }
+
+        let primary_hash = primary.coordinates.hash;
+        let primary_range = primary.coordinates.range;
         let query_keys = queries
             .iter()
+            .filter(|query| {
+                query.coordinates == primary.coordinates
+                    || !(query.identity && query.coordinates.range.is_some())
+            })
             .map(|query| {
-                let key = alternates
-                    .get(&key_coordinates(query))
-                    .map_or("primary", |entry| entry.name);
+                let same_hash = query.coordinates.hash == primary_hash;
+                let served_by_primary = query.coordinates == primary.coordinates
+                    || (same_hash
+                        && primary_range.is_some()
+                        && !query.identity
+                        && (query.coordinates.range.is_none()
+                            || query.coordinates.range == primary_range));
+                let key = if served_by_primary {
+                    "primary"
+                } else {
+                    query.coordinates.hash
+                };
                 (query.name, key)
             })
             .collect();
-        Self {
+        Ok(Self {
             primary,
-            alternates,
+            marks,
             query_keys,
-        }
+        })
     }
 
     fn summary(&self) -> Value {
         json!({
             "primary_query": self.primary.name,
             "primary_key": self.primary.key,
-            "primary_fields": self.primary.coordinates.mapping(),
+            "primary_fields": {
+                "hash_from": self.primary.coordinates.hash,
+                "range_from": self.primary.coordinates.range,
+            },
             "reason": self.primary.primary_reason(),
-            "alternate_key_count": self.alternates.len(),
+            "alternate_fields": self.marks.keys().copied().collect::<Vec<_>>(),
             "query_keys": self.query_keys,
         })
     }
 
     fn proposal(&self, draft: &Draft) -> Result<Value, String> {
+        let field_keys = self
+            .marks
+            .iter()
+            .map(|(field, mark)| ((*field).to_owned(), mark.clone()))
+            .collect();
         draft.proposal(
             RecordKeys {
                 primary: self.primary.key.clone(),
-                alternates: self
-                    .alternates
-                    .values()
-                    .map(|query| (query.name.to_owned(), query.key.clone()))
-                    .collect(),
+                alternates: BTreeMap::new(),
             },
+            field_keys,
             json!({
-                "primary": self.primary.coordinates.mapping(),
-                "alternates": self.alternates.values().map(|query| {
-                    (query.name, query.coordinates.mapping())
-                }).collect::<BTreeMap<_, _>>(),
+                "primary": match self.primary.coordinates.range {
+                    Some(range) => json!({
+                        "hash_from": self.primary.coordinates.hash,
+                        "range_from": range,
+                    }),
+                    None => json!({ "hash_from": self.primary.coordinates.hash }),
+                },
             }),
         )
     }
@@ -226,8 +264,11 @@ pub(crate) fn schema(draft: &Value, input: &Value, primary: Option<&str>) -> Res
         })
         .transpose()?;
     let draft = Draft::parse(draft)?;
-    if draft.definition.record_keys.is_some() {
-        return Err("recommend needs a new draft without declared keys; review existing key changes as a migration".into());
+    if draft.definition.record_keys.is_some() || !draft.definition.field_keys.is_empty() {
+        return Err(
+            "recommend needs a new draft without declared keys or field marks; review existing key changes as a migration"
+                .into(),
+        );
     }
     for (name, field_type) in &draft.definition.field_types {
         if contains_any(field_type) {
@@ -274,15 +315,16 @@ pub(crate) fn schema(draft: &Value, input: &Value, primary: Option<&str>) -> Res
                 .into(),
         );
     }
-    let selected = Layout::for_queries(chosen, &queries);
+    let selected = Layout::for_queries(chosen, &queries)?;
     let proposal = selected.proposal(&draft)?;
     let mut primary_addresses = BTreeSet::from([chosen.coordinates]);
-    let layouts = candidates
-        .iter()
-        .skip(1)
-        .filter(|candidate| primary_addresses.insert(candidate.coordinates))
-        .map(|candidate| Layout::for_queries(candidate, &queries).summary())
-        .collect::<Vec<_>>();
+    let mut layouts = Vec::new();
+    for candidate in candidates.iter().skip(1) {
+        if !primary_addresses.insert(candidate.coordinates) {
+            continue;
+        }
+        layouts.push(Layout::for_queries(candidate, &queries)?.summary());
+    }
 
     Ok(json!({
         "recommended": selected.summary(),
@@ -290,9 +332,9 @@ pub(crate) fn schema(draft: &Value, input: &Value, primary: Option<&str>) -> Res
         "declaration": proposal["declaration"],
         "app_supplies_on_write": proposal["app_supplies_on_write"],
         "notes": [
-            "Identity choices rely on the app's guarantee of stable, unique coordinates. Lookups on other keys can return multiple records.",
-            "All key coordinates must be supplied on each write. Use the returned primary key when changing a record.",
-            "An ordered query uses a typed range under one hash. Equal alternate range values can tie.",
+            "Identity choices rely on the app's guarantee of stable, unique coordinates.",
+            "Alternate keys are marks on fields. LastDB computes each entry from the record; the app sends no alternate key values on write.",
+            "A read names the marked field in via. An ordered mark uses order_by parts under one hash field value.",
             "Without a requested primary, the advisor prefers a single-field identity, then a known pair for exact lookup. Query order breaks ties."
         ],
     }))
