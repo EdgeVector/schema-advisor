@@ -63,12 +63,16 @@ impl Draft {
             .record_keys
             .as_ref()
             .is_some_and(|existing| existing.primary != keys.primary);
-        let has_explicit_alternates = self.definition.record_keys.as_ref().is_some_and(|existing| {
-            existing
-                .alternates
-                .values()
-                .any(|alternate| alternate.fields.is_none())
-        });
+        let has_explicit_alternates =
+            self.definition
+                .record_keys
+                .as_ref()
+                .is_some_and(|existing| {
+                    existing
+                        .alternates
+                        .values()
+                        .any(|alternate| alternate.fields.is_none())
+                });
         let field_keys_differ =
             !self.definition.field_keys.is_empty() && self.definition.field_keys != field_keys;
         if primary_differs || has_explicit_alternates || field_keys_differ {
