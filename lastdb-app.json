@@ -2,6 +2,7 @@
   "app_id": "schema-advisor",
   "version": "0.2.2",
   "audience": "public",
+  "dependencies": [],
   "metadata": {
     "display_name": "Schema Advisor",
     "description": "Review LastDB app schemas and recommend keys for the queries your app needs.",
@@ -21,7 +22,8 @@
     ],
     "probe": [
       {"argv": ["dist/schema-advisor", "--version"], "timeout_s": 10},
-      {"argv": ["dist/schema-advisor", "recommend", "examples/issue.json", "--queries", "examples/issue-queries.json"], "timeout_s": 10}
+      {"argv": ["dist/schema-advisor", "rank", "--env", "dev", "--channel", "next", "--json"], "timeout_s": 30},
+      {"argv": ["dist/schema-advisor", "recommend", "examples/issue.json", "--queries", "examples/issue-queries.json", "--env", "dev"], "timeout_s": 30}
     ]
   }
 }

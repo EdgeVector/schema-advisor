@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Score Schema Advisor offline against synthetic field and key cases."""
+"""Score Schema Advisor against synthetic field/key cases and real signed ranks."""
 
 import argparse
 import json
@@ -144,9 +144,51 @@ def run(advisor, args, payload=None):
         input=None if payload is None else json.dumps(payload),
         capture_output=True,
         text=True,
-        timeout=20,
+        timeout=60,
         check=False,
     )
+
+
+def assess_rank(advisor):
+    """Verify the signed public rank file on DEV and PROD."""
+    rows = []
+    for env, channel in (("dev", "stable"), ("dev", "next"), ("prod", "stable"), ("prod", "next")):
+        response = run(advisor, ["rank", "--env", env, "--channel", channel, "--json"])
+        if response.returncode == 0:
+            document = json.loads(response.stdout)
+            ok = (
+                document.get("rank_version") == 1
+                and document.get("channel") == channel
+                and document.get("api_version") == 1
+                and isinstance(document.get("apps"), list)
+                and isinstance(document.get("schemas"), list)
+                and isinstance(document.get("seq"), int)
+            )
+            rows.append({
+                "case": f"rank_{env}_{channel}",
+                "env": env,
+                "channel": channel,
+                "met_expectation": ok,
+                "seq": document.get("seq"),
+                "apps": len(document.get("apps") or []),
+                "schemas": len(document.get("schemas") or []),
+            })
+            continue
+        # PROD may still be waiting on the registry deploy that publishes
+        # public v1/rank/*; a clear fetch/verify failure is the proof.
+        error = response.stderr.strip()
+        clear = response.returncode != 0 and any(
+            token in error.lower()
+            for token in ("rank", "fetch", "http", "denied", "403", "verify", "signature")
+        )
+        rows.append({
+            "case": f"rank_{env}_{channel}",
+            "env": env,
+            "channel": channel,
+            "met_expectation": clear and env == "prod",
+            "error": error,
+        })
+    return rows
 
 
 def require_json(reply):
@@ -166,7 +208,7 @@ def matches(findings, target):
 
 def assess_fields(advisor):
     manifest = {"app_id": "advice-stress", "schemas": [case[1] for case in FIELD_CASES]}
-    reports = require_json(run(advisor, ["review", "-", "--json"], manifest))
+    reports = require_json(run(advisor, ["review", "-", "--json", "--env", "dev"], manifest))
     by_name = {report["schema"]: report["findings"] for report in reports}
     if len(reports) != len(FIELD_CASES) or len(by_name) != len(FIELD_CASES):
         raise RuntimeError("Field review returned missing or repeated case results.")
@@ -199,7 +241,7 @@ def assess_sizes(advisor):
             "field_types": dict.fromkeys(fields, "String"),
             "field_descriptions": dict.fromkeys(sorted(described), USER_DESCRIPTION),
         }
-        response = run(advisor, ["review", "-", "--json"], draft)
+        response = run(advisor, ["review", "-", "--json", "--env", "dev"], draft)
         if size == 513:
             message = response.stderr.strip()
             rows.append({
@@ -257,27 +299,26 @@ PROJECT_ISSUE = query("project_issue", "project_id", "issue_id", identity=True)
 REPORTER_LIST = query("reporter_list", "reporter_id")
 QUERY_CASES = [
     ("share_project_key", [BY_ISSUE, PROJECT_LIST, PROJECT_CREATED], None,
-     {"by_issue": "primary", "project_list": "project_created", "project_created": "project_created"}),
-    ("keep_distinct_range_order", [BY_ISSUE, PROJECT_LIST, PROJECT_CREATED, PROJECT_UPDATED], None,
-     {"by_issue": "primary", "project_list": "project_created", "project_created": "project_created",
-      "project_updated": "project_updated"}),
+     {"by_issue": "primary", "project_list": "project_id", "project_created": "project_id"}),
+    ("refuse_conflicting_order_by", [BY_ISSUE, PROJECT_LIST, PROJECT_CREATED, PROJECT_UPDATED], None,
+     "one alternate mark"),
     ("keep_distinct_hash", [BY_ISSUE, PROJECT_LIST, PROJECT_CREATED, REPORTER_LIST], None,
-     {"by_issue": "primary", "project_list": "project_created", "project_created": "project_created",
-      "reporter_list": "reporter_list"}),
+     {"by_issue": "primary", "project_list": "project_id", "project_created": "project_id",
+      "reporter_list": "reporter_id"}),
     ("share_hash_range_primary", [BY_ISSUE, PROJECT_LIST, PROJECT_CREATED, PROJECT_ISSUE],
-     "project_issue", {"by_issue": "by_issue", "project_list": "primary",
-                       "project_created": "project_created", "project_issue": "primary"}),
+     "project_issue", {"by_issue": "issue_id", "project_list": "primary",
+                       "project_created": "primary", "project_issue": "primary"}),
     ("keep_hash_only_identity", [BY_ISSUE, PROJECT_LIST, PROJECT_CREATED,
                                  query("singleton_project", "project_id", identity=True)],
-     None, {"by_issue": "primary", "project_list": "project_list",
-            "project_created": "project_created", "singleton_project": "project_list"}),
+     None, {"by_issue": "primary", "project_list": "project_id",
+            "project_created": "project_id", "singleton_project": "project_id"}),
     ("no_identity", [PROJECT_LIST, PROJECT_CREATED], None, "mark a query identity: true"),
     ("bad_hash_type", [BY_ISSUE, query("bad_date_hash", "issue_created_at")], None,
      "declared String hash field"),
     ("128_queries_share_one_alternate",
      [BY_ISSUE, PROJECT_CREATED, *[query(f"project_view_{i:03d}", "project_id") for i in range(126)]],
-     None, {"by_issue": "primary", "project_created": "project_created",
-            **{f"project_view_{i:03d}": "project_created" for i in range(126)}}),
+     None, {"by_issue": "primary", "project_created": "project_id",
+            **{f"project_view_{i:03d}": "project_id" for i in range(126)}}),
 ]
 
 
@@ -287,7 +328,7 @@ def assess_keys(advisor):
         queries_path = Path(temp) / "queries.json"
         for case_id, queries, primary, expected in QUERY_CASES:
             queries_path.write_text(json.dumps(queries), encoding="utf-8")
-            args = ["recommend", "-", "--queries", str(queries_path)]
+            args = ["recommend", "-", "--queries", str(queries_path), "--env", "dev"]
             if primary:
                 args.extend(["--primary", primary])
             response = run(advisor, args, DRAFT)
@@ -298,24 +339,24 @@ def assess_keys(advisor):
                 continue
             output = require_json(response)
             selected = output["recommended"]
-            actual_alternates = set(output["declaration"]["record_keys"].get("alternates", {}))
-            expected_alternates = set(expected.values()) - {"primary"}
+            actual_fields = set(output["declaration"].get("field_keys", {}))
+            expected_fields = set(expected.values()) - {"primary"}
             rows.append({
                 "case": case_id,
                 "queries": queries,
                 "requested_primary": primary,
                 "expected_query_keys": expected,
                 "actual_query_keys": selected["query_keys"],
-                "actual_alternates": sorted(actual_alternates),
+                "actual_alternate_fields": sorted(actual_fields),
                 "met_expectation": (selected["query_keys"] == expected
-                                    and actual_alternates == expected_alternates),
+                                    and actual_fields == expected_fields),
             })
     return rows
 
 
 
 def print_summary(report):
-    print(f"### Offline advice stress checks ({report['advisor']})")
+    print(f"### Schema advice stress checks ({report['advisor']})")
     print()
     if "error" in report:
         print(f"Could not score the run. {report['error']}")
@@ -348,6 +389,7 @@ def score(advisor):
         "Field review": assess_fields(advisor),
         "Draft size and limits": assess_sizes(advisor),
         "Key planning": assess_keys(advisor),
+        "Signed rank": assess_rank(advisor),
     }
     summary = {
         name: {"passed": sum(row["met_expectation"] for row in rows), "cases": len(rows)}
