@@ -135,10 +135,11 @@ impl<'a, 'q> Layout<'a, 'q> {
             if query.identity && query.coordinates.range.is_some() {
                 continue;
             }
-            // Non-identity reads under the primary's hash are served by a
-            // HashRange primary; they do not need a field mark.
+            // Hash-only reads under a HashRange primary use that primary.
+            // A different range field still needs its own mark.
             if primary.coordinates.range.is_some()
                 && query.coordinates.hash == primary.coordinates.hash
+                && query.coordinates.range.is_none()
                 && !query.identity
             {
                 continue;
@@ -184,6 +185,7 @@ impl<'a, 'q> Layout<'a, 'q> {
         }
 
         let primary_hash = primary.coordinates.hash;
+        let primary_range = primary.coordinates.range;
         let query_keys = queries
             .iter()
             .filter(|query| {
@@ -191,13 +193,14 @@ impl<'a, 'q> Layout<'a, 'q> {
                     || !(query.identity && query.coordinates.range.is_some())
             })
             .map(|query| {
-                let key = if query.coordinates == primary.coordinates
-                    || (query.coordinates.hash == primary_hash
-                        && primary.coordinates.range.is_some()
-                        && !query.identity)
-                {
-                    // Hash-only and ordered reads under the primary's hash use
-                    // the primary HashRange key when that is the chosen layout.
+                let same_hash = query.coordinates.hash == primary_hash;
+                let served_by_primary = query.coordinates == primary.coordinates
+                    || (same_hash
+                        && primary_range.is_some()
+                        && !query.identity
+                        && (query.coordinates.range.is_none()
+                            || query.coordinates.range == primary_range));
+                let key = if served_by_primary {
                     "primary"
                 } else {
                     query.coordinates.hash

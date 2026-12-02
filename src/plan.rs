@@ -56,12 +56,22 @@ impl Draft {
         mapping: Value,
     ) -> Result<Value, String> {
         keys.validate()?;
-        if self
+        // Deserialize applies field_keys into record_keys.alternates, so compare
+        // the primary and the marks (plus any explicit Range alternates).
+        let primary_differs = self
             .definition
             .record_keys
             .as_ref()
-            .is_some_and(|existing| existing != &keys)
-        {
+            .is_some_and(|existing| existing.primary != keys.primary);
+        let has_explicit_alternates = self.definition.record_keys.as_ref().is_some_and(|existing| {
+            existing
+                .alternates
+                .values()
+                .any(|alternate| alternate.fields.is_none())
+        });
+        let field_keys_differ =
+            !self.definition.field_keys.is_empty() && self.definition.field_keys != field_keys;
+        if primary_differs || has_explicit_alternates || field_keys_differ {
             return Err(
                 "the draft already declares a different key layout; review migration compatibility"
                     .into(),

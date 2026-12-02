@@ -307,7 +307,7 @@ QUERY_CASES = [
       "reporter_list": "reporter_id"}),
     ("share_hash_range_primary", [BY_ISSUE, PROJECT_LIST, PROJECT_CREATED, PROJECT_ISSUE],
      "project_issue", {"by_issue": "issue_id", "project_list": "primary",
-                       "project_created": "primary", "project_issue": "primary"}),
+                       "project_created": "project_id", "project_issue": "primary"}),
     ("keep_hash_only_identity", [BY_ISSUE, PROJECT_LIST, PROJECT_CREATED,
                                  query("singleton_project", "project_id", identity=True)],
      None, {"by_issue": "primary", "project_list": "project_id",
