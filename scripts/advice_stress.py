@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -149,10 +150,41 @@ def run(advisor, args, payload=None):
     )
 
 
+def has_dev_registry_config():
+    if any(
+        os.environ.get(name, "").strip()
+        for name in (
+            "LASTDB_DEV_ENVIRONMENTS_JSON",
+            "LASTDB_DEV_ENVIRONMENTS_FILE",
+            "LASTDB_DEV_REGISTRY_BUCKET",
+        )
+    ):
+        return True
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg) if xdg else Path.home() / ".config"
+    return (base / "lastdb" / "dev-environments.json").is_file()
+
+
 def assess_rank(advisor):
-    """Verify the signed public rank file on DEV and PROD."""
+    """Verify the signed public rank file on PROD (and DEV when configured)."""
     rows = []
-    for env, channel in (("dev", "stable"), ("dev", "next"), ("prod", "stable"), ("prod", "next")):
+    targets = [("prod", "stable"), ("prod", "next")]
+    if has_dev_registry_config():
+        targets = [("dev", "stable"), ("dev", "next"), *targets]
+    else:
+        unconfigured = run(advisor, ["rank", "--env", "dev", "--channel", "stable", "--json"])
+        error = unconfigured.stderr.strip()
+        rows.append({
+            "case": "rank_dev_requires_config",
+            "env": "dev",
+            "channel": "stable",
+            "met_expectation": (
+                unconfigured.returncode != 0
+                and "LASTDB_DEV_ENVIRONMENTS_JSON" in error
+            ),
+            "error": error,
+        })
+    for env, channel in targets:
         response = run(advisor, ["rank", "--env", env, "--channel", channel, "--json"])
         if response.returncode == 0:
             document = json.loads(response.stdout)
@@ -206,9 +238,9 @@ def matches(findings, target):
     )
 
 
-def assess_fields(advisor):
+def assess_fields(advisor, env="prod"):
     manifest = {"app_id": "advice-stress", "schemas": [case[1] for case in FIELD_CASES]}
-    reports = require_json(run(advisor, ["review", "-", "--json", "--env", "dev"], manifest))
+    reports = require_json(run(advisor, ["review", "-", "--json", "--env", env], manifest))
     by_name = {report["schema"]: report["findings"] for report in reports}
     if len(reports) != len(FIELD_CASES) or len(by_name) != len(FIELD_CASES):
         raise RuntimeError("Field review returned missing or repeated case results.")
@@ -230,7 +262,7 @@ def assess_fields(advisor):
     return rows
 
 
-def assess_sizes(advisor):
+def assess_sizes(advisor, env="prod"):
     rows = []
     for size in (128, 512, 513):
         fields = [f"draft_user_reference_probe{index:03d}" for index in range(size)]
@@ -241,7 +273,7 @@ def assess_sizes(advisor):
             "field_types": dict.fromkeys(fields, "String"),
             "field_descriptions": dict.fromkeys(sorted(described), USER_DESCRIPTION),
         }
-        response = run(advisor, ["review", "-", "--json", "--env", "dev"], draft)
+        response = run(advisor, ["review", "-", "--json", "--env", env], draft)
         if size == 513:
             message = response.stderr.strip()
             rows.append({
@@ -322,13 +354,13 @@ QUERY_CASES = [
 ]
 
 
-def assess_keys(advisor):
+def assess_keys(advisor, env="prod"):
     rows = []
     with TemporaryDirectory(prefix="schema-advisor-inputs-") as temp:
         queries_path = Path(temp) / "queries.json"
         for case_id, queries, primary, expected in QUERY_CASES:
             queries_path.write_text(json.dumps(queries), encoding="utf-8")
-            args = ["recommend", "-", "--queries", str(queries_path), "--env", "dev"]
+            args = ["recommend", "-", "--queries", str(queries_path), "--env", env]
             if primary:
                 args.extend(["--primary", primary])
             response = run(advisor, args, DRAFT)
@@ -382,13 +414,13 @@ def print_summary(report):
             print(f"- `{failure}`")
 
 
-def score(advisor):
+def score(advisor, env="prod"):
     version = run(advisor, ["--version"])
     version.check_returncode()
     results = {
-        "Field review": assess_fields(advisor),
-        "Draft size and limits": assess_sizes(advisor),
-        "Key planning": assess_keys(advisor),
+        "Field review": assess_fields(advisor, env=env),
+        "Draft size and limits": assess_sizes(advisor, env=env),
+        "Key planning": assess_keys(advisor, env=env),
         "Signed rank": assess_rank(advisor),
     }
     summary = {
@@ -407,10 +439,11 @@ def score(advisor):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--advisor", default="schema-advisor", help="path to the executable")
+    parser.add_argument("--env", choices=("prod", "dev"), default="prod", help="registry environment for advice cases")
     parser.add_argument("--report", type=Path, help="write the full JSON case results to this file")
     args = parser.parse_args()
     try:
-        report = score(args.advisor)
+        report = score(args.advisor, env=args.env)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RuntimeError) as error:
         report = {"advisor": args.advisor, "error": str(error)}
     print_summary(report)

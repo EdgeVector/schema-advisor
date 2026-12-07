@@ -18,7 +18,7 @@ schema-advisor --version
 ```
 
 If your LastDB points to DEV, select production explicitly with `--env prod --channel stable`.
-To use the development listing, select `--env dev --channel next`.
+To use the development listing, select `--env dev --channel next` (requires runtime DEV configuration via `LASTDB_DEV_ENVIRONMENTS_JSON`, `LASTDB_DEV_ENVIRONMENTS_FILE`, `LASTDB_DEV_REGISTRY_BUCKET`, or `~/.config/lastdb/dev-environments.json`).
 
 The installer verifies the signed listing and the downloaded executable against its pinned SHA-256 digest.
 
@@ -73,8 +73,8 @@ LastDB. GitHub Actions builds the CLI and runs the example review, plan and
 recommendation on Apple Silicon and Linux x86-64.
 
 Each CI build also scores the local executable against synthetic cases for field
-matching, draft size and limits, key planning, and the real DEV/PROD signed rank
-files. The run summary shows the score and names any mismatches. Download
+matching, draft size and limits, key planning, and the real PROD signed rank
+files (plus DEV when runtime DEV config is present). The run summary shows the score and names any mismatches. Download
 `advice-stress.json` in the platform artifact for the case details. To rerun the
 same cases with an installed build, use
 `python3 scripts/advice_stress.py --advisor /path/to/schema-advisor`.

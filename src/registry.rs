@@ -3,7 +3,9 @@
 //! registry list key. There is no unverified or cached fallback.
 
 use app_identity_crypto::{
-    github_repo, verifying_key_from_base64, InterfaceList, LIST_CHANNELS, MAX_LIST_BYTES,
+    github_repo, is_entry_revoked, load_interface_list, load_interface_list_bundle,
+    verifying_key_from_base64, InterfaceList, LIST_CHANNELS, MAX_LIST_BYTES,
+    MAX_SIGNED_INDEX_BYTES,
 };
 use clap::ValueEnum;
 use schema_service_core::advice::CatalogSchema;
@@ -11,10 +13,19 @@ use schema_service_core::ranking::{rank_document_path, RankDocument};
 use schema_types::{expand_manifest_schema, DeclarativeSchemaDefinition};
 use serde_json::Value;
 use std::collections::BTreeSet;
+use std::fs::{self, OpenOptions};
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Pinned registry list / rank verifying key (DEV and PROD share it).
 const REGISTRY_LIST_KEY: &str = "3xySKyIR6nD2GjBXq15Jp6UtkasK2+OAhCUEvBd60sw=";
+const PROD_REGISTRY_BUCKET: &str =
+    "https://lastdb-app-registry-prod-152335099025.s3.us-east-1.amazonaws.com";
+const DEV_ENVIRONMENTS_JSON_ENV: &str = "LASTDB_DEV_ENVIRONMENTS_JSON";
+const DEV_ENVIRONMENTS_FILE_ENV: &str = "LASTDB_DEV_ENVIRONMENTS_FILE";
+const DEV_REGISTRY_BUCKET_ENV: &str = "LASTDB_DEV_REGISTRY_BUCKET";
+const MAX_DEV_CONFIG_BYTES: usize = 64 * 1024;
 
 const MAX_MANIFEST_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -26,13 +37,13 @@ pub(crate) enum Environment {
 }
 
 impl Environment {
-    fn bucket(self) -> &'static str {
-        // Official registry index hosts from LastDB's environments.json.
+    fn resolve_endpoint(self) -> Result<(String, String), String> {
         match self {
-            Self::Dev => "https://lastdb-app-registry-dev-152335099025.s3.us-east-1.amazonaws.com",
-            Self::Prod => {
-                "https://lastdb-app-registry-prod-152335099025.s3.us-east-1.amazonaws.com"
-            }
+            Self::Prod => Ok((
+                PROD_REGISTRY_BUCKET.to_owned(),
+                REGISTRY_LIST_KEY.to_owned(),
+            )),
+            Self::Dev => resolve_dev_endpoint(),
         }
     }
 
@@ -42,6 +53,191 @@ impl Environment {
             Self::Prod => "prod",
         }
     }
+}
+
+fn bucket_from_url(raw: &str, source: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let Some(rest) = trimmed.strip_prefix("https://") else {
+        return Err(format!("{source} must start with https://"));
+    };
+    if rest.is_empty()
+        || rest
+            .chars()
+            .any(|c| c.is_whitespace() || c == '?' || c == '#')
+    {
+        return Err(format!("{source} must be a valid https:// URL"));
+    }
+    let Some((authority, _)) = rest.split_once('/') else {
+        if rest.contains('@') {
+            return Err(format!("{source} must include a valid host"));
+        }
+        return Ok(trimmed.to_owned());
+    };
+    if authority.is_empty() || authority.contains('@') {
+        return Err(format!("{source} must include a valid host"));
+    }
+    if let Some(root) = trimmed.strip_suffix("/v1/lists") {
+        return Ok(root.to_owned());
+    }
+    Err(format!(
+        "{source} must be an https:// origin or end with /v1/lists"
+    ))
+}
+
+fn expand_tilde(path: &Path) -> Result<PathBuf, String> {
+    let Some(raw) = path.to_str().filter(|s| *s == "~" || s.starts_with("~/")) else {
+        return Ok(path.to_path_buf());
+    };
+    let home = std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            format!("cannot expand ~ in {DEV_ENVIRONMENTS_FILE_ENV}: HOME is not set")
+        })?;
+    Ok(if let Some(rest) = raw.strip_prefix("~/") {
+        PathBuf::from(home).join(rest)
+    } else {
+        PathBuf::from(home)
+    })
+}
+
+fn default_dev_config_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|value| !value.is_empty())
+                .map(|home| PathBuf::from(home).join(".config"))
+        })?;
+    Some(base.join("lastdb").join("dev-environments.json"))
+}
+
+fn read_dev_config_file(path: &Path, required: bool) -> Result<Option<String>, String> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !required => {
+            return Ok(None);
+        }
+        Err(error) => {
+            return Err(format!(
+                "could not read DEV environments file {}: {error}",
+                path.display()
+            ));
+        }
+    };
+    if !metadata.is_file() || metadata.len() > MAX_DEV_CONFIG_BYTES as u64 {
+        return Err(format!(
+            "DEV environments file {} must be a bounded regular file",
+            path.display()
+        ));
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .open(path)
+        .map_err(|error| format!("could not open {}: {error}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_DEV_CONFIG_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    if bytes.len() > MAX_DEV_CONFIG_BYTES {
+        return Err(format!(
+            "DEV environments file {} exceeds size limit",
+            path.display()
+        ));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| {
+        format!(
+            "DEV environments file {} is not valid UTF-8",
+            path.display()
+        )
+    })?;
+    Ok((!text.trim().is_empty()).then_some(text))
+}
+
+fn load_dev_config_json() -> Result<Option<String>, String> {
+    match std::env::var(DEV_ENVIRONMENTS_JSON_ENV) {
+        Ok(raw) => {
+            if !raw.trim().is_empty() {
+                return Ok(Some(raw));
+            }
+        }
+        Err(std::env::VarError::NotPresent) => {}
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(format!("{DEV_ENVIRONMENTS_JSON_ENV} is not valid UTF-8"));
+        }
+    }
+    if let Some(raw_file) = std::env::var_os(DEV_ENVIRONMENTS_FILE_ENV) {
+        if !raw_file.is_empty() {
+            let path = expand_tilde(Path::new(&raw_file))?;
+            return read_dev_config_file(&path, true);
+        }
+    }
+    let Some(default_path) = default_dev_config_path() else {
+        return Ok(None);
+    };
+    read_dev_config_file(&default_path, false)
+}
+
+fn resolve_dev_endpoint() -> Result<(String, String), String> {
+    let explicit_bucket = match std::env::var(DEV_REGISTRY_BUCKET_ENV) {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            (!trimmed.is_empty())
+                .then(|| bucket_from_url(trimmed, DEV_REGISTRY_BUCKET_ENV))
+                .transpose()?
+        }
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(format!("{DEV_REGISTRY_BUCKET_ENV} is not valid UTF-8"));
+        }
+    };
+
+    let Some(raw_json) = load_dev_config_json()? else {
+        if let Some(bucket) = explicit_bucket {
+            return Ok((bucket, REGISTRY_LIST_KEY.to_owned()));
+        }
+        return Err(format!(
+            "DEV registry endpoint is not configured; set {DEV_ENVIRONMENTS_JSON_ENV} (or {DEV_REGISTRY_BUCKET_ENV} / ~/.config/lastdb/dev-environments.json)"
+        ));
+    };
+
+    let parsed: Value = serde_json::from_str(&raw_json)
+        .map_err(|_| format!("{DEV_ENVIRONMENTS_JSON_ENV} is not valid JSON"))?;
+    let entry = if let Some(envs) = parsed.get("environments") {
+        envs.as_object()
+            .and_then(|map| map.get("dev"))
+            .and_then(Value::as_object)
+            .ok_or_else(|| {
+                format!("{DEV_ENVIRONMENTS_JSON_ENV} is missing an environments.dev object")
+            })?
+    } else {
+        parsed
+            .as_object()
+            .ok_or_else(|| format!("{DEV_ENVIRONMENTS_JSON_ENV} must be a JSON object"))?
+    };
+
+    let bucket = match explicit_bucket {
+        Some(bucket) => bucket,
+        None => {
+            let index = entry
+                .get("registry_index")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    format!("{DEV_ENVIRONMENTS_JSON_ENV} is missing dev registry_index")
+                })?;
+            bucket_from_url(index, "DEV registry_index")?
+        }
+    };
+    let list_key = entry
+        .get("registry_list_key")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(REGISTRY_LIST_KEY)
+        .to_owned();
+    Ok((bucket, list_key))
 }
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
@@ -125,10 +321,11 @@ impl RegistryClient {
         if !LIST_CHANNELS.contains(&channel) {
             return Err(format!("unsupported channel {channel}"));
         }
+        let (bucket, list_key) = self.environment.resolve_endpoint()?;
         let path = rank_document_path(channel);
-        let url = format!("{}/v1/rank/{path}", self.environment.bucket());
+        let url = format!("{bucket}/v1/rank/{path}");
         let (bytes, signature) = self.fetch_signed(&url)?;
-        let trust = verifying_key_from_base64(REGISTRY_LIST_KEY)
+        let trust = verifying_key_from_base64(&list_key)
             .map_err(|error| format!("pinned registry list key is invalid: {error}"))?;
         RankDocument::load(&bytes, &signature, &trust, channel, 1).map_err(|error| {
             format!(
@@ -154,8 +351,13 @@ impl RegistryClient {
         let needed = ranked_app_ids(&rank);
         let mut definitions = Vec::new();
         let mut meta = Vec::new();
+        let mut skipped_apps = BTreeSet::new();
         for entry in &list.apps {
             if !needed.contains(entry.app_id.as_str()) {
+                continue;
+            }
+            if entry.audience.as_deref() == Some("private") {
+                skipped_apps.insert(entry.app_id.as_str());
                 continue;
             }
             let manifest = self.fetch_manifest(entry)?;
@@ -191,7 +393,15 @@ impl RegistryClient {
         }
         let loaded: BTreeSet<_> = meta.iter().map(|row| row.schema_name.as_str()).collect();
         for row in &rank.schemas {
-            if !loaded.contains(row.name.as_str()) {
+            let skipped = row
+                .apps
+                .iter()
+                .any(|app| skipped_apps.contains(app.as_str()))
+                || row
+                    .name
+                    .split_once('/')
+                    .is_some_and(|(owner, _)| skipped_apps.contains(owner));
+            if !loaded.contains(row.name.as_str()) && !skipped {
                 return Err(format!(
                     "ranked schema {} has no matching listed definition",
                     row.name
@@ -206,21 +416,32 @@ impl RegistryClient {
     }
 
     fn load_list(&self) -> Result<InterfaceList, String> {
+        let (bucket, list_key) = self.environment.resolve_endpoint()?;
         let channel = self.channel.as_str();
-        let url = format!(
-            "{}/v1/lists/{channel}/api/1.json",
-            self.environment.bucket()
-        );
-        let (bytes, signature) = self.fetch_signed(&url)?;
-        let trust = verifying_key_from_base64(REGISTRY_LIST_KEY)
+        let trust = verifying_key_from_base64(&list_key)
             .map_err(|error| format!("pinned registry list key is invalid: {error}"))?;
-        InterfaceList::load(&bytes, &signature, &trust, channel, 1).map_err(|error| {
+        let bundle_url = format!("{bucket}/v1/lists/{channel}/api/1/releases.signed.json");
+        let mut list = match self
+            .fetch_bytes_optional(&bundle_url, MAX_SIGNED_INDEX_BYTES as u64)?
+        {
+            Some(envelope_bytes) => load_interface_list_bundle(&envelope_bytes, &trust, channel, 1),
+            None => {
+                let url = format!("{bucket}/v1/lists/{channel}/api/1.json");
+                let (bytes, signature) = self.fetch_signed(&url)?;
+                load_interface_list(&bytes, &signature, &trust, channel, 1)
+            }
+        }
+        .map_err(|error| {
             format!(
                 "registry list for {}/{} could not be verified: {error}",
                 self.environment.label(),
                 channel
             )
-        })
+        })?;
+        let revocations = list.revocations.clone();
+        list.apps
+            .retain(|entry| !is_entry_revoked(entry, &revocations));
+        Ok(list)
     }
 
     fn fetch_signed(&self, url: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
@@ -249,13 +470,16 @@ impl RegistryClient {
         })
     }
 
-    fn fetch_bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
+    fn fetch_bytes_optional(&self, url: &str, limit: u64) -> Result<Option<Vec<u8>>, String> {
         let mut response = self
             .agent
             .get(url)
             .call()
             .map_err(|error| format!("could not fetch {url}: {error}"))?;
         let status = response.status().as_u16();
+        if matches!(status, 403 | 404) {
+            return Ok(None);
+        }
         if status != 200 {
             return Err(format!("could not fetch {url}: HTTP {status}"));
         }
@@ -264,7 +488,13 @@ impl RegistryClient {
             .with_config()
             .limit(limit)
             .read_to_vec()
+            .map(Some)
             .map_err(|error| format!("could not read {url}: {error}"))
+    }
+
+    fn fetch_bytes(&self, url: &str, limit: u64) -> Result<Vec<u8>, String> {
+        self.fetch_bytes_optional(url, limit)?
+            .ok_or_else(|| format!("could not fetch {url}: HTTP not found or forbidden"))
     }
 }
 
@@ -289,7 +519,11 @@ fn prepare_definition(app_id: &str, entry: &Value) -> Result<DeclarativeSchemaDe
     expand_manifest_schema(&mut raw)?;
     let mut schema: DeclarativeSchemaDefinition = serde_json::from_value(raw)
         .map_err(|error| format!("not a schema declaration: {error}"))?;
-    schema.normalize_owned_declaration("app_id", app_id)?;
+    let namespace = match schema.name.trim().split_once('/') {
+        Some((namespace, _)) => namespace.to_owned(),
+        None => app_id.to_owned(),
+    };
+    schema.normalize_owned_declaration("app_id", &namespace)?;
     Ok(schema)
 }
 
