@@ -9,7 +9,7 @@ use app_identity_crypto::{
 };
 use clap::ValueEnum;
 use schema_service_core::advice::CatalogSchema;
-use schema_service_core::ranking::{rank_document_path, RankDocument};
+use schema_service_core::ranking::{rank_bundle_path, rank_document_path, RankDocument};
 use schema_types::{expand_manifest_schema, DeclarativeSchemaDefinition};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -315,19 +315,27 @@ impl RegistryClient {
         }
     }
 
-    /// Fetch and verify `v1/rank/{channel}/api/1.json`. Failures are fatal.
+    /// Fetch and verify `v1/rank/{channel}/api/1/rank.signed.json`, falling back
+    /// to `v1/rank/{channel}/api/1.json` + `.sig` when the atomic bundle is absent.
     pub(crate) fn load_rank(&self) -> Result<RankDocument, String> {
         let channel = self.channel.as_str();
         if !LIST_CHANNELS.contains(&channel) {
             return Err(format!("unsupported channel {channel}"));
         }
         let (bucket, list_key) = self.environment.resolve_endpoint()?;
-        let path = rank_document_path(channel);
-        let url = format!("{bucket}/v1/rank/{path}");
-        let (bytes, signature) = self.fetch_signed(&url)?;
         let trust = verifying_key_from_base64(&list_key)
             .map_err(|error| format!("pinned registry list key is invalid: {error}"))?;
-        RankDocument::load(&bytes, &signature, &trust, channel, 1).map_err(|error| {
+        let bundle_url = format!("{bucket}/v1/rank/{}", rank_bundle_path(channel));
+        match self.fetch_bytes_optional(&bundle_url, MAX_SIGNED_INDEX_BYTES as u64)? {
+            Some(envelope_bytes) => RankDocument::load_bundle(&envelope_bytes, &trust, channel, 1),
+            None => {
+                let path = rank_document_path(channel);
+                let url = format!("{bucket}/v1/rank/{path}");
+                let (bytes, signature) = self.fetch_signed(&url)?;
+                RankDocument::load(&bytes, &signature, &trust, channel, 1)
+            }
+        }
+        .map_err(|error| {
             format!(
                 "registry rank for {}/{} could not be verified: {error}",
                 self.environment.label(),
