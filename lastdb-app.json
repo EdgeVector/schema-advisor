@@ -1,8 +1,9 @@
 {
   "app_id": "schema-advisor",
   "version": "0.2.2",
+  "source": "https://github.com/EdgeVector/schema-advisor",
   "audience": "public",
-  "dependencies": [],
+  "dependencies": {},
   "metadata": {
     "display_name": "Schema Advisor",
     "description": "Review LastDB app schemas and recommend keys for the queries your app needs.",
