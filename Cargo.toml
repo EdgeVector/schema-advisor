@@ -7,9 +7,9 @@ publish = false
 autotests = false
 
 [dependencies]
-app_identity_crypto = { git = "https://github.com/EdgeVector/lastdb.git", rev = "d4ac9b122bb2164daca31a8cfd34a859902c9a91" }
+app_identity_crypto = { git = "https://github.com/EdgeVector/lastdb.git", rev = "24400023f1d7898e6ca41a5db908ea2333c496a4" }
 clap = { version = "4.5", features = ["derive"] }
-schema_service_core = { git = "https://github.com/EdgeVector/lastdb.git", rev = "d4ac9b122bb2164daca31a8cfd34a859902c9a91" }
-schema_types = { git = "https://github.com/EdgeVector/lastdb.git", rev = "d4ac9b122bb2164daca31a8cfd34a859902c9a91" }
+schema_service_core = { git = "https://github.com/EdgeVector/lastdb.git", rev = "24400023f1d7898e6ca41a5db908ea2333c496a4" }
+schema_types = { git = "https://github.com/EdgeVector/lastdb.git", rev = "24400023f1d7898e6ca41a5db908ea2333c496a4" }
 serde_json = "1"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }

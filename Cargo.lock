@@ -55,12 +55,12 @@ dependencies = [
 [[package]]
 name = "app_identity_crypto"
 version = "0.1.0"
-source = "git+https://github.com/EdgeVector/lastdb.git?rev=d4ac9b122bb2164daca31a8cfd34a859902c9a91#d4ac9b122bb2164daca31a8cfd34a859902c9a91"
+source = "git+https://github.com/EdgeVector/lastdb.git?rev=24400023f1d7898e6ca41a5db908ea2333c496a4#24400023f1d7898e6ca41a5db908ea2333c496a4"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
- "exemem_cloud_api",
  "json-canon",
+ "lastdb_cloud_api",
  "node-semver",
  "serde_json",
  "sha2",
@@ -258,7 +258,7 @@ dependencies = [
 [[package]]
 name = "disk_format"
 version = "0.1.0"
-source = "git+https://github.com/EdgeVector/lastdb.git?rev=d4ac9b122bb2164daca31a8cfd34a859902c9a91#d4ac9b122bb2164daca31a8cfd34a859902c9a91"
+source = "git+https://github.com/EdgeVector/lastdb.git?rev=24400023f1d7898e6ca41a5db908ea2333c496a4#24400023f1d7898e6ca41a5db908ea2333c496a4"
 dependencies = [
  "serde",
  "serde_json",
@@ -286,14 +286,6 @@ dependencies = [
  "sha2",
  "subtle",
  "zeroize",
-]
-
-[[package]]
-name = "exemem_cloud_api"
-version = "0.1.0"
-source = "git+https://github.com/EdgeVector/lastdb.git?rev=d4ac9b122bb2164daca31a8cfd34a859902c9a91#d4ac9b122bb2164daca31a8cfd34a859902c9a91"
-dependencies = [
- "serde",
 ]
 
 [[package]]
@@ -372,6 +364,14 @@ dependencies = [
  "ryu-js",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "lastdb_cloud_api"
+version = "0.1.0"
+source = "git+https://github.com/EdgeVector/lastdb.git?rev=24400023f1d7898e6ca41a5db908ea2333c496a4#24400023f1d7898e6ca41a5db908ea2333c496a4"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -586,10 +586,10 @@ dependencies = [
 [[package]]
 name = "schema_service_core"
 version = "0.1.0"
-source = "git+https://github.com/EdgeVector/lastdb.git?rev=d4ac9b122bb2164daca31a8cfd34a859902c9a91#d4ac9b122bb2164daca31a8cfd34a859902c9a91"
+source = "git+https://github.com/EdgeVector/lastdb.git?rev=24400023f1d7898e6ca41a5db908ea2333c496a4#24400023f1d7898e6ca41a5db908ea2333c496a4"
 dependencies = [
  "app_identity_crypto",
- "exemem_cloud_api",
+ "lastdb_cloud_api",
  "schema_types",
  "serde",
  "serde_json",
@@ -598,7 +598,7 @@ dependencies = [
 [[package]]
 name = "schema_types"
 version = "0.1.0"
-source = "git+https://github.com/EdgeVector/lastdb.git?rev=d4ac9b122bb2164daca31a8cfd34a859902c9a91#d4ac9b122bb2164daca31a8cfd34a859902c9a91"
+source = "git+https://github.com/EdgeVector/lastdb.git?rev=24400023f1d7898e6ca41a5db908ea2333c496a4#24400023f1d7898e6ca41a5db908ea2333c496a4"
 dependencies = [
  "chrono",
  "disk_format",
