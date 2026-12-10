@@ -1,6 +1,16 @@
 {
   "app_id": "schema-advisor",
   "version": "0.2.2",
+  "skills": {
+    "schema-advisor-review-schema": {
+      "path": "skills/schema-advisor-review-schema/SKILL.md",
+      "description": "Review LastDB schema fields, types, and names using Schema Advisor and interpret signed registry usage evidence."
+    },
+    "schema-advisor-plan-keys": {
+      "path": "skills/schema-advisor-plan-keys/SKILL.md",
+      "description": "Design LastDB primary and alternate keys around the app's actual lookup and ordered-read queries."
+    }
+  },
   "source": "https://github.com/EdgeVector/schema-advisor",
   "audience": "public",
   "dependencies": {},
