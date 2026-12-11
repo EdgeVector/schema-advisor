@@ -1,5 +1,12 @@
 # Schema Advisor
 
+> **Use `lastdb app review` instead.** Schema Advisor is built into the `lastdb`
+> CLI: `lastdb app review`, `plan`, `recommend` and `rank` run the same advice
+> with no separate install (see the
+> [LastDB README](https://github.com/EdgeVector/lastdb#publish-an-app)).
+> This standalone app is not listed on the App Registry, so the install command
+> below does not work. The repository stays for its source and its agent skills.
+
 Schema Advisor helps app developers name and type fields and design keys for LastDB.
 It reads one signed public registry rank file for real usage evidence, then runs
 offline against the bundled Schema Service vocabulary. LastDB validates the
