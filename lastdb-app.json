@@ -1,7 +1,7 @@
 {
   "app_id": "schema-advisor",
-  "version": "0.2.2",
-  "app_api_version": 3,
+  "version": "0.3.0",
+  "app_api_version": 5,
   "skills": {
     "schema-advisor-review-schema": {
       "path": "skills/schema-advisor-review-schema/SKILL.md",
