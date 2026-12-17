@@ -25,7 +25,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Check that CI points down the layers
-        uses: EdgeVector/.github/repo-layer-check@cdfc526f998ce1961183f4195458a4384356fd6a # warnings only
+        uses: EdgeVector/.github/repo-layer-check@f4a6ca9672e78e6179f741f2f20eb34a37568683
+        with:
+          fail-on-findings: "true"
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked -- -D warnings
       - run: cargo build --locked --release --target "$ADVISOR_TARGET"
